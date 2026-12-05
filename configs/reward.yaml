@@ -1,0 +1,40 @@
+# Default Reward Shaping Configuration for KartRider PPO AI
+# Stage presets:
+#   - configs/curriculum_stage1_finish.yaml       (Stage 1: Completion First)
+#   - configs/curriculum_stage2_speed.yaml        (Stage 2: Minimize Wall Hits & Fast Lap)
+#   - configs/curriculum_stage3_weak_sections.yaml (Stage 3: Weak-Section Random Respawn)
+
+stage: 1
+name: "default_stage1_finish"
+
+# Progress along track centerline spline (meters per decision step)
+progress_scale: 0.25
+max_delta_s: 15.0
+reverse_penalty: -0.35
+
+# Speed, alignment, and KartRider mechanics shaping
+speed_bonus: 0.002          # per (km/h / 100) while moving forward
+heading_align_bonus: 0.01   # cos(heading_error) alignment reward
+gauge_gain_reward: 0.5      # reward for accumulating drift boost gauge
+boost_bonus: 0.03           # small bonus while burning booster
+
+# Time and collision penalties
+time_penalty: -0.02
+wall_hit_penalty: -0.45
+wall_speed_loss_penalty: -0.015  # per km/h lost on wall hit
+
+# Terminal bonuses / penalties
+finish_bonus: 150.0
+finish_time_bonus_scale: 1500.0  # bonus += scale / max(10, race_sec)
+fail_penalty: -25.0
+
+# Early termination thresholds (in decision steps)
+stall_min_delta_m: 0.15
+stall_timeout_steps: 90
+reverse_timeout_steps: 45
+max_episode_steps: 2500
+
+# Respawn / curriculum settings
+official_start_prob: 0.5
+weak_section_sampling: false
+weak_section_alpha: 0.0

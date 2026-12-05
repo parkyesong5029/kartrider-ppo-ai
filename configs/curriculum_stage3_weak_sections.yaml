@@ -1,0 +1,29 @@
+# Curriculum Stage 3: Weighted random respawn on weak/failure sections + speed optimization
+stage: 3
+name: "stage3_weak_sections"
+
+progress_scale: 0.30
+max_delta_s: 15.0
+reverse_penalty: -0.50
+
+speed_bonus: 0.004
+heading_align_bonus: 0.008
+gauge_gain_reward: 0.70
+boost_bonus: 0.055
+
+time_penalty: -0.050
+wall_hit_penalty: -1.25
+wall_speed_loss_penalty: -0.035
+
+finish_bonus: 220.0
+finish_time_bonus_scale: 3500.0
+fail_penalty: -35.0
+
+stall_min_delta_m: 0.25
+stall_timeout_steps: 65
+reverse_timeout_steps: 30
+max_episode_steps: 2200
+
+official_start_prob: 0.35
+weak_section_sampling: true
+weak_section_alpha: 1.5

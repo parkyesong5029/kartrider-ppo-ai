@@ -1,0 +1,87 @@
+{
+  "track": "village_R01",
+  "cpu_logical": 20,
+  "results": [
+    {
+      "mode": "single_env_ipc",
+      "num_workers": 1,
+      "envs_per_worker": 1,
+      "num_envs": 1,
+      "total_steps": 3000,
+      "elapsed_sec": 0.3929253999958746,
+      "sps": 7635.037083455275
+    },
+    {
+      "mode": "vector_w1_b8_r1",
+      "num_workers": 1,
+      "envs_per_worker": 8,
+      "num_envs": 8,
+      "repeat": 1,
+      "total_steps": 6400,
+      "total_physics_ticks": 6400,
+      "elapsed_sec": 0.4407786999945529,
+      "sps": 14519.757874142037,
+      "physics_ticks_per_sec": 14519.757874142037
+    },
+    {
+      "mode": "vector_w4_b8_r1",
+      "num_workers": 4,
+      "envs_per_worker": 8,
+      "num_envs": 32,
+      "repeat": 1,
+      "total_steps": 19200,
+      "total_physics_ticks": 19200,
+      "elapsed_sec": 0.5030013999785297,
+      "sps": 38170.86791571463,
+      "physics_ticks_per_sec": 38170.86791571463
+    },
+    {
+      "mode": "vector_w8_b8_r1",
+      "num_workers": 8,
+      "envs_per_worker": 8,
+      "num_envs": 64,
+      "repeat": 1,
+      "total_steps": 32000,
+      "total_physics_ticks": 32000,
+      "elapsed_sec": 0.8996348000364378,
+      "sps": 35569.98906523392,
+      "physics_ticks_per_sec": 35569.98906523392
+    },
+    {
+      "mode": "vector_w12_b8_r1",
+      "num_workers": 12,
+      "envs_per_worker": 8,
+      "num_envs": 96,
+      "repeat": 1,
+      "total_steps": 38400,
+      "total_physics_ticks": 38400,
+      "elapsed_sec": 0.920300199999474,
+      "sps": 41725.515217775624,
+      "physics_ticks_per_sec": 41725.515217775624
+    },
+    {
+      "mode": "vector_w16_b4_r1",
+      "num_workers": 16,
+      "envs_per_worker": 4,
+      "num_envs": 64,
+      "repeat": 1,
+      "total_steps": 25600,
+      "total_physics_ticks": 25600,
+      "elapsed_sec": 0.9659059999976307,
+      "sps": 26503.61422339523,
+      "physics_ticks_per_sec": 26503.61422339523
+    },
+    {
+      "mode": "vector_w12_b8_r2",
+      "num_workers": 12,
+      "envs_per_worker": 8,
+      "num_envs": 96,
+      "repeat": 2,
+      "total_steps": 28800,
+      "total_physics_ticks": 57600,
+      "elapsed_sec": 1.1367922999779694,
+      "sps": 25334.44324047421,
+      "physics_ticks_per_sec": 50668.88648094842
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+third_party/
+headless/node/dist/
+tools/web_replay_dist/
+runs/
+checkpoints/*.pt
+checkpoints/*.onnx

@@ -1,0 +1,29 @@
+# Curriculum Stage 2: Minimize wall collisions and push for fastest lap times
+stage: 2
+name: "stage2_speed"
+
+progress_scale: 0.30
+max_delta_s: 15.0
+reverse_penalty: -0.50
+
+speed_bonus: 0.004
+heading_align_bonus: 0.010
+gauge_gain_reward: 0.65
+boost_bonus: 0.05
+
+time_penalty: -0.045
+wall_hit_penalty: -1.10
+wall_speed_loss_penalty: -0.030
+
+finish_bonus: 200.0
+finish_time_bonus_scale: 3000.0
+fail_penalty: -35.0
+
+stall_min_delta_m: 0.25
+stall_timeout_steps: 70
+reverse_timeout_steps: 35
+max_episode_steps: 2200
+
+official_start_prob: 0.75
+weak_section_sampling: false
+weak_section_alpha: 0.0

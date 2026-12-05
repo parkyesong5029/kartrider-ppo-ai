@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KartSim PPO AI — Local Web Replay Verifier</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { overflow: hidden; background: #0f172a; font-family: system-ui, -apple-system, sans-serif; color: #f8fafc; }
+    #viewport { display: block; width: 100vw; height: 100vh; }
+    .hud-top {
+      position: fixed; top: 14px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none;
+    }
+    .panel {
+      background: rgba(15, 23, 42, 0.80); backdrop-filter: blur(6px);
+      border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 10px;
+      padding: 10px 14px; pointer-events: auto;
+    }
+    #status { font-size: 13px; color: #38bdf8; margin-bottom: 6px; font-weight: 600; }
+    .controls { display: flex; gap: 8px; }
+    .controls button {
+      background: #1e293b; color: #f8fafc; border: 1px solid #475569;
+      border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 12px;
+    }
+    .controls button:hover { background: #334155; }
+    .stats { text-align: right; font-variant-numeric: tabular-nums; }
+    #hud-speed { font-size: 28px; font-weight: 800; color: #facc15; }
+    .stat-row { font-size: 12px; color: #cbd5e1; margin-top: 2px; }
+    .hud-bottom {
+      position: fixed; bottom: 18px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none;
+    }
+    .keys { display: grid; grid-template-columns: repeat(4, 44px); gap: 6px; }
+    .key {
+      height: 36px; display: flex; align-items: center; justify-content: center;
+      border-radius: 6px; background: rgba(30, 41, 59, 0.82); border: 1px solid #475569;
+      font-size: 12px; font-weight: 700; color: #94a3b8;
+    }
+    .key.active { background: #38bdf8; color: #0f172a; border-color: #7dd3fc; }
+    .gauge-box { width: 240px; }
+    .gauge-label { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+    .gauge-bar { height: 12px; background: #1e293b; border-radius: 6px; overflow: hidden; border: 1px solid #475569; }
+    #hud-gauge-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #38bdf8, #ef4444); transition: width 40ms linear; }
+  </style>
+</head>
+<body>
+  <canvas id="viewport"></canvas>
+
+  <div class="hud-top">
+    <div class="panel">
+      <div id="status">Initializing...</div>
+      <div class="controls">
+        <button id="btn-pause">Pause / Play</button>
+        <button id="btn-restart">Restart</button>
+        <button id="btn-speed">1x</button>
+        <button id="btn-cam">Camera</button>
+      </div>
+    </div>
+
+    <div class="panel stats">
+      <div id="hud-speed">0 km/h</div>
+      <div class="stat-row">Web Time: <strong id="hud-time">0.000 s</strong></div>
+      <div class="stat-row">Headless: <strong id="hud-headless">0.000 s</strong></div>
+      <div class="stat-row"><span id="hud-lap">Lap 1 / 1</span> &middot; <span id="hud-tick">Tick 0 / 0</span></div>
+    </div>
+  </div>
+
+  <div class="hud-bottom">
+    <div class="panel keys">
+      <div class="key" id="key-drift">Shift</div>
+      <div class="key" id="key-up">↑</div>
+      <div class="key" id="key-boost">Ctrl</div>
+      <div></div>
+      <div class="key" id="key-left">←</div>
+      <div class="key" id="key-down">↓</div>
+      <div class="key" id="key-right">→</div>
+      <div></div>
+    </div>
+
+    <div class="panel gauge-box">
+      <div class="gauge-label">
+        <span>Drift Gauge</span>
+        <strong id="hud-nitro">Nitro x0</strong>
+      </div>
+      <div class="gauge-bar"><div id="hud-gauge-fill"></div></div>
+    </div>
+  </div>
+
+  <script type="module" src="/replay_app.js"></script>
+</body>
+</html>

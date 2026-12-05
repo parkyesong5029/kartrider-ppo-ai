@@ -1,0 +1,9 @@
+gymnasium>=1.0.0
+numpy>=2.0.0
+pyyaml>=6.0
+pytest>=8.0.0
+torch>=2.5.0
+tensorboard>=2.18.0
+matplotlib>=3.9.0
+onnx>=1.17.0
+playwright>=1.48.0

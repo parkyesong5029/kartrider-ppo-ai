@@ -123,7 +123,7 @@ def test_observation_ranges_and_raycasts() -> None:
     """Raycast distances should stay in [0, 1] and detect track walls without NaNs."""
     with HeadlessKartSim(track_id="village_R01", laps=2, kart_id=0) as sim:
         obs = sim.reset(track_id="village_R01", seed=1)
-        rays = obs[16:35]
+        rays = obs[34:53]
         assert rays.shape == (19,)
         assert np.all(rays >= 0.0) and np.all(rays <= 1.0)
         # Side rays (-90/+90 deg) on a bounded track should hit walls well within 80 m

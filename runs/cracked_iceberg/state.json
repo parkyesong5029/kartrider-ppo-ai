@@ -1,0 +1,18 @@
+{
+  "track_id": "ice_I01",
+  "laps": 3,
+  "kart_id": 1587,
+  "dual_boost": "auto",
+  "stage": 2,
+  "best_lap_sec": 98.928,
+  "best_completion_rate": 1.0,
+  "best_round": 29,
+  "stage1_passed_round": 27,
+  "no_improve_rounds": 5,
+  "last_round": 34,
+  "last_top2_sections": [
+    24,
+    26
+  ],
+  "converged": true
+}

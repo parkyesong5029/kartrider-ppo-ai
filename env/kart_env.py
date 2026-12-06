@@ -16,8 +16,8 @@ from headless.sim import OBS_DIM, HeadlessKartSim, action_mask_from_keys
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_REWARD_CONFIG = REPO_ROOT / "configs" / "reward.yaml"
 
-# 16 valid non-contradictory KartRider key combinations:
-# bit 0=Up(1), 1=Down(2), 2=Left(4), 3=Right(8), 4=Shift/Drift(16), 5=Ctrl/Boost(32)
+# 19 valid non-contradictory KartRider key combinations:
+# bit 0=Up(1), 1=Down(2), 2=Left(4), 3=Right(8), 4=Shift/Drift(16), 5=Ctrl/Boost(32), 6=Space/Exceed(64)
 DISCRETE_ACTION_MASKS = np.array(
     [
         1,   # 0: Up
@@ -36,6 +36,9 @@ DISCRETE_ACTION_MASKS = np.array(
         2,   # 13: Brake / Down
         6,   # 14: Down + Left
         10,  # 15: Down + Right
+        65,  # 16: Up + Exceed
+        69,  # 17: Up + Left + Exceed
+        73,  # 18: Up + Right + Exceed
     ],
     dtype=np.uint8,
 )
@@ -57,6 +60,9 @@ DISCRETE_ACTION_NAMES = [
     "DOWN",
     "DOWN+L",
     "DOWN+R",
+    "UP+EXCEED",
+    "UP+L+EXCEED",
+    "UP+R+EXCEED",
 ]
 
 
@@ -71,6 +77,12 @@ class RewardConfig:
     heading_align_bonus: float = 0.01
     gauge_gain_reward: float = 0.5
     boost_bonus: float = 0.03
+    dual_boost_bonus: float = 0.0
+    mini_boost_bonus: float = 0.0
+    exceed_bonus: float = 0.0
+    boost_waste_penalty: float = 0.0
+    low_speed_penalty: float = 0.0
+    low_speed_threshold_kmh: float = 140.0
     time_penalty: float = -0.02
     wall_hit_penalty: float = -0.45
     wall_speed_loss_penalty: float = -0.015
@@ -81,9 +93,12 @@ class RewardConfig:
     stall_timeout_steps: int = 90
     reverse_timeout_steps: int = 45
     max_episode_steps: int = 2500
+    practice_max_steps: int = 0
     official_start_prob: float = 0.5
     weak_section_sampling: bool = False
     weak_section_alpha: float = 0.0
+    focus_sections: list[int] | None = None
+    focus_section_prob: float = 0.0
 
 
 def load_reward_config(path: str | Path | None = None) -> RewardConfig:
@@ -94,13 +109,41 @@ def load_reward_config(path: str | Path | None = None) -> RewardConfig:
     return RewardConfig(**filtered)
 
 
+MULTIDISCRETE_DIMS = [3, 3, 2, 2, 2]  # [steer(0=N,1=L,2=R), accel(0=Up,1=N,2=Dn), drift, boost, exceed]
+
+
+def multidiscrete_to_mask(action: Any) -> int:
+    a = np.asarray(action, dtype=np.int64).reshape(-1)
+    steer, accel, drift, boost, exceed = int(a[0]), int(a[1]), int(a[2]), int(a[3]), int(a[4])
+    mask = 0
+    if accel == 0:
+        mask |= 1   # Up
+    elif accel == 2:
+        mask |= 2   # Down
+    if steer == 1:
+        mask |= 4   # Left
+    elif steer == 2:
+        mask |= 8   # Right
+    if drift:
+        mask |= 16  # Shift
+    if boost:
+        mask |= 32  # Ctrl
+    if exceed:
+        mask |= 64  # Space
+    return mask
+
+
 def decode_action_to_mask(action: Any, action_mode: str = "discrete") -> int:
     if action_mode == "discrete":
         idx = int(np.asarray(action).item())
         return int(DISCRETE_ACTION_MASKS[idx])
     if action_mode == "multibinary":
         return action_mask_from_keys(action)
-    raise ValueError(f"Unsupported action_mode={action_mode!r}; use 'discrete' or 'multibinary'.")
+    if action_mode == "multidiscrete":
+        return multidiscrete_to_mask(action)
+    raise ValueError(
+        f"Unsupported action_mode={action_mode!r}; use 'discrete', 'multibinary', or 'multidiscrete'."
+    )
 
 
 class KartEnv(gym.Env):
@@ -133,7 +176,7 @@ class KartEnv(gym.Env):
         eval_mode: bool = False,
     ) -> None:
         super().__init__()
-        if action_mode not in ("discrete", "multibinary"):
+        if action_mode not in ("discrete", "multibinary", "multidiscrete"):
             raise ValueError(f"Invalid action_mode: {action_mode}")
 
         self.track_id = track_id
@@ -158,6 +201,8 @@ class KartEnv(gym.Env):
         )
         if action_mode == "discrete":
             self.action_space = spaces.Discrete(len(DISCRETE_ACTION_MASKS))
+        elif action_mode == "multidiscrete":
+            self.action_space = spaces.MultiDiscrete(MULTIDISCRETE_DIMS)
         else:
             self.action_space = spaces.MultiBinary(6)
 

@@ -18,6 +18,8 @@ export class WallRayGrid {
   private readonly stamp: Uint32Array;
   private readonly wallStart: Int32Array;
   private readonly wallItems: Int32Array;
+  private readonly floorStart: Int32Array;
+  private readonly floorItems: Int32Array;
   private readonly cellMinY: Float32Array;
   private readonly cellMaxY: Float32Array;
   private readonly x0: number;
@@ -33,6 +35,7 @@ export class WallRayGrid {
     this.triMinY = new Float32Array(n);
     this.triMaxY = new Float32Array(n);
     const isWall = new Uint8Array(n);
+    const isReset = new Uint8Array(n);
     this.stamp = new Uint32Array(n);
 
     for (let i = 0; i < n; i++) {
@@ -48,6 +51,8 @@ export class WallRayGrid {
       this.tri[o + 7] = f32(t.c.y - t.a.y);
       this.tri[o + 8] = f32(t.c.z - t.a.z);
       isWall[i] = Math.abs(t.normal.y) < FLOOR_NORMAL_Y ? 1 : 0;
+      const surf = t.roadDescriptor?.road?.attributes?.find((a: any) => a.name === "surface")?.value;
+      isReset[i] = surf === "리셋" || surf === "reset" ? 1 : 0;
       this.triMinY[i] = Math.min(t.a.y, t.b.y, t.c.y);
       this.triMaxY[i] = Math.max(t.a.y, t.b.y, t.c.y);
     }
@@ -73,37 +78,122 @@ export class WallRayGrid {
     this.height = y1 - y0 + 1;
     const numCells = this.width * this.height;
     const start = new Int32Array(numCells + 1);
+    const fStart = new Int32Array(numCells + 1);
 
     for (const [x, y, occupants] of decoded) {
       let wc = 0;
+      let fc = 0;
       for (let k = 0; k < occupants.length; k++) {
-        if (isWall[occupants[k]!]) wc++;
+        const idx = occupants[k]!;
+        if (isReset[idx]) continue;
+        if (isWall[idx]) wc++;
+        else fc++;
       }
-      start[(y - y0) * this.width + (x - x0) + 1] = wc;
+      const nextCell = (y - y0) * this.width + (x - x0) + 1;
+      start[nextCell] = wc;
+      fStart[nextCell] = fc;
     }
     for (let i = 1; i < start.length; i++) {
       start[i] = start[i]! + start[i - 1]!;
+      fStart[i] = fStart[i]! + fStart[i - 1]!;
     }
     this.wallStart = start;
     this.wallItems = new Int32Array(start[numCells]!);
+    this.floorStart = fStart;
+    this.floorItems = new Int32Array(fStart[numCells]!);
     this.cellMinY = new Float32Array(numCells).fill(Infinity);
     this.cellMaxY = new Float32Array(numCells).fill(-Infinity);
 
     for (const [x, y, occupants] of decoded) {
       const cell = (y - y0) * this.width + (x - x0);
       let cursor = start[cell]!;
+      let fCursor = fStart[cell]!;
       let minY = Infinity;
       let maxY = -Infinity;
       for (let k = 0; k < occupants.length; k++) {
         const idx = occupants[k]!;
-        if (!isWall[idx]) continue;
-        this.wallItems[cursor++] = idx;
-        if (this.triMinY[idx]! < minY) minY = this.triMinY[idx]!;
-        if (this.triMaxY[idx]! > maxY) maxY = this.triMaxY[idx]!;
+        if (isReset[idx]) continue;
+        if (isWall[idx]) {
+          this.wallItems[cursor++] = idx;
+          if (this.triMinY[idx]! < minY) minY = this.triMinY[idx]!;
+          if (this.triMaxY[idx]! > maxY) maxY = this.triMaxY[idx]!;
+        } else {
+          this.floorItems[fCursor++] = idx;
+        }
       }
       this.cellMinY[cell] = minY;
       this.cellMaxY[cell] = maxY;
     }
+  }
+
+  /** Fast single-cell vertical floor check: returns true if drivable floor exists within [yMin, yMax] at (px, pz). */
+  hasFloorAt(px: number, py: number, pz: number, upMargin = 3.5, downMargin = 8.5): boolean {
+    const lx = cellCoord(px) - this.x0;
+    const ly = cellCoord(-pz) - this.y0;
+    if (lx < 0 || lx >= this.width || ly < 0 || ly >= this.height) return false;
+    const cell = ly * this.width + lx;
+    const start = this.floorStart[cell]!;
+    const end = this.floorStart[cell + 1]!;
+    if (start === end) return false;
+
+    const oy = py + upMargin;
+    const my = -(upMargin + downMargin);
+    const minY = py - downMargin;
+    const maxY = oy;
+    const tri = this.tri;
+    const triMinY = this.triMinY;
+    const triMaxY = this.triMaxY;
+    const floorItems = this.floorItems;
+
+    for (let j = start; j < end; j++) {
+      const idx = floorItems[j]!;
+      if (triMaxY[idx]! < minY || maxY < triMinY[idx]!) continue;
+      const o = idx * 9;
+      const e1x = tri[o + 3]!;
+      const e1y = tri[o + 4]!;
+      const e1z = tri[o + 5]!;
+      const e2x = tri[o + 6]!;
+      const e2y = tri[o + 7]!;
+      const e2z = tri[o + 8]!;
+
+      // Vertical ray (mx=0, my<0, mz=0) simplifies Möller–Trumbore: P = (my*e2z, 0, -my*e2x)
+      const pxv = my * e2z;
+      const pzv = -my * e2x;
+      const det = e1x * pxv + e1z * pzv;
+      if (det > -PARALLEL_EPS && det < PARALLEL_EPS) continue;
+      const invDet = 1.0 / det;
+
+      const tvx = px - tri[o]!;
+      const tvy = oy - tri[o + 1]!;
+      const tvz = pz - tri[o + 2]!;
+      const u = (tvx * pxv + tvz * pzv) * invDet;
+      if (u < 0 || u > 1) continue;
+
+      const qx = tvy * e1z - tvz * e1y;
+      const qy = tvz * e1x - tvx * e1z;
+      const qz = tvx * e1y - tvy * e1x;
+      const v = (my * qy) * invDet;
+      if (v < 0 || u + v > 1) continue;
+
+      const t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+      if (t >= 0 && t <= 1) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Estimate distance to nearest cliff / road dropoff along horizontal unit direction (dx, dz).
+   * Returns normalized fraction in [0, 1] over maxDist (52 m).
+   */
+  castCliffFraction(ox: number, oy: number, oz: number, dx: number, dySlope: number, dz: number): number {
+    const probes = [2.5, 5.0, 8.0, 12.0, 17.0, 23.0, 30.0, 40.0, 52.0];
+    for (let i = 0; i < probes.length; i++) {
+      const d = probes[i]!;
+      if (!this.hasFloorAt(ox + dx * d, oy + dySlope * d, oz + dz * d)) {
+        return (i === 0 ? 0.0 : probes[i - 1]!) / 52.0;
+      }
+    }
+    return 1.0;
   }
 
   /**

@@ -1,0 +1,36 @@
+# Ice Cracked Iceberg (ice_I01, 3 laps) — Stage 1B: Break 100.00s & >=95% completion
+stage: 1
+name: "ice_stage1_speed"
+
+progress_scale: 0.32
+max_delta_s: 16.0
+reverse_penalty: -0.60
+
+speed_bonus: 0.008
+heading_align_bonus: 0.008
+gauge_gain_reward: 0.75
+boost_bonus: 0.06
+dual_boost_bonus: 0.045
+exceed_bonus: 0.08
+boost_waste_penalty: -0.04
+low_speed_penalty: -0.03
+low_speed_threshold_kmh: 170.0
+
+time_penalty: -0.065
+wall_hit_penalty: -1.35
+wall_speed_loss_penalty: -0.035
+
+finish_bonus: 260.0
+finish_time_bonus_scale: 7500.0
+fail_penalty: -50.0
+
+stall_min_delta_m: 0.25
+stall_timeout_steps: 85
+reverse_timeout_steps: 35
+max_episode_steps: 4000
+
+official_start_prob: 0.60
+weak_section_sampling: true
+weak_section_alpha: 1.2
+focus_sections: []
+focus_section_prob: 0.0

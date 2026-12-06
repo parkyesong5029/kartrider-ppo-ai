@@ -20,6 +20,13 @@ const D: any = driving;
 class HeadlessTrackWorld {}
 installWorldOverrides(HeadlessTrackWorld as any);
 
+export interface SafeSpawnPoint {
+  section: number;
+  position: { x: number; y: number; z: number };
+  forward: { x: number; y: number; z: number };
+  up: { x: number; y: number; z: number };
+}
+
 export interface LoadedTrack {
   trackId: string;
   laps: number;
@@ -29,6 +36,8 @@ export interface LoadedTrack {
   lapLength: number;
   numSections: number;
   sectionCumDist: Float64Array;
+  safeSpawnsBySection: SafeSpawnPoint[][];
+  allSafeSpawns: SafeSpawnPoint[];
 }
 
 let cachedIndex: any = null;
@@ -212,6 +221,50 @@ export async function loadHeadlessTrack(
     road.firstSection,
   );
 
+  // Precompute guaranteed grounded, non-reset spawn points for every section
+  // (avoids chasm/crack centerlines like ice_I01 sec[21]).
+  const safeSpawnsBySection: SafeSpawnPoint[][] = [];
+  const allSafeSpawns: SafeSpawnPoint[] = [];
+  const lateralOffsets = [0, -4, 4, -8, 8, -12, 12];
+  for (let secIdx = 0; secIdx < road.sections.length; secIdx++) {
+    const sec = road.sections[secIdx]!;
+    const list: SafeSpawnPoint[] = [];
+    for (let fIdx = 0; fIdx < sec.frames.length; fIdx++) {
+      const fr = sec.frames[fIdx]!;
+      const fLen = Math.hypot(fr.forward.x, fr.forward.z) || 1;
+      const rx = -fr.forward.z / fLen;
+      const rz = fr.forward.x / fLen;
+      for (const lat of lateralOffsets) {
+        const px = fr.position.x + rx * lat;
+        const pz = fr.position.z + rz * lat;
+        const py = fr.position.y;
+        const hit = world.rayQuery({ x: px, y: py + 6, z: pz }, { x: 0, y: -25, z: 0 }, false);
+        if (!hit) continue;
+        const surf = hit.roadDescriptor?.road?.attributes?.find((a: any) => a.name === "surface")?.value;
+        if (surf === "리셋" || surf === "reset") continue;
+        // Also ensure solid non-reset road 4m ahead so the spawn isn't right on a cliff lip
+        const aheadHit = world.rayQuery(
+          { x: px + (fr.forward.x / fLen) * 4, y: hit.point.y + 4, z: pz + (fr.forward.z / fLen) * 4 },
+          { x: 0, y: -12, z: 0 },
+          false,
+        );
+        if (!aheadHit) continue;
+        const aheadSurf = aheadHit.roadDescriptor?.road?.attributes?.find((a: any) => a.name === "surface")?.value;
+        if (aheadSurf === "리셋" || aheadSurf === "reset") continue;
+        const sp: SafeSpawnPoint = {
+          section: secIdx,
+          position: { x: hit.point.x, y: hit.point.y + 0.15, z: hit.point.z },
+          forward: fr.forward,
+          up: fr.up,
+        };
+        list.push(sp);
+        allSafeSpawns.push(sp);
+        break;
+      }
+    }
+    safeSpawnsBySection.push(list);
+  }
+
   return {
     trackId,
     laps,
@@ -221,5 +274,7 @@ export async function loadHeadlessTrack(
     lapLength,
     numSections: road.sections.length,
     sectionCumDist,
+    safeSpawnsBySection,
+    allSafeSpawns,
   };
 }

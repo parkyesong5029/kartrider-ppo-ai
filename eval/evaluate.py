@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from env.kart_env import DISCRETE_ACTION_MASKS, KartEnv
+from env.kart_env import DISCRETE_ACTION_MASKS, KartEnv, decode_action_to_mask
 from tools.replay_format import build_replay_payload, save_replay_json
 from train.policy import FrameStacker, KartActorCritic, RunningObsNormalizer
 
@@ -161,6 +161,9 @@ def run_closed_loop_eval(
                 if action_mode == "discrete":
                     act = int(act_t.item())
                     mask = int(DISCRETE_ACTION_MASKS[act])
+                elif action_mode == "multidiscrete":
+                    act = act_t[0].cpu().numpy().astype(np.int64)
+                    mask = decode_action_to_mask(act, "multidiscrete")
                 else:
                     act = act_t[0].cpu().numpy().astype(np.int8)
                     mask = int(sum((1 << i) for i, b in enumerate(act) if b))

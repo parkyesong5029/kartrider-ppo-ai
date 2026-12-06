@@ -12,6 +12,7 @@ from gymnasium.utils.env_checker import check_env
 
 from env.kart_env import KartEnv, load_reward_config
 from env.vec_kart_env import VecKartEnv
+from headless.sim import OBS_DIM
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -106,12 +107,12 @@ def test_vec_kart_env_step_and_autoreset() -> None:
         seed=99,
     ) as vec:
         obs = vec.reset()
-        assert obs.shape == (8, 59)
+        assert obs.shape == (8, OBS_DIM)
         assert np.all(np.isfinite(obs))
         rng = np.random.default_rng(7)
         for _ in range(200):
             actions = rng.integers(0, vec.num_actions, size=vec.num_envs)
             obs, rewards, term, trunc, completed = vec.step(actions)
-            assert obs.shape == (8, 59)
+            assert obs.shape == (8, OBS_DIM)
             assert np.all(np.isfinite(obs))
             assert np.all(np.isfinite(rewards))

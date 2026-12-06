@@ -1,0 +1,34 @@
+# Ice Cracked Iceberg (ice_I01) Stage 1: Sub-100s Push (Zero Critic Shock from R013 + Low-Speed Penalty <225 km/h)
+# Keeps R013 core scale (progress=0.08, time=-0.10) intact so update 1 starts at 110.0s,
+# while directly penalizing all 5 sub-225km/h slow zones (sec[4-5,12-14,19-22,24,26]) and sec[12] wall slams.
+stage: 1
+name: ice_stage1_sub100_push
+progress_scale: 0.08
+max_delta_s: 15.0
+reverse_penalty: -0.12
+speed_bonus: 0.0
+heading_align_bonus: 0.0
+gauge_gain_reward: 1.15
+mini_boost_bonus: 0.45
+boost_bonus: 0.025
+dual_boost_bonus: 0.020
+exceed_bonus: 0.015
+boost_waste_penalty: -0.04
+low_speed_penalty: -0.06
+low_speed_threshold_kmh: 225.0
+time_penalty: -0.10
+wall_hit_penalty: -0.60
+wall_speed_loss_penalty: -0.025
+finish_bonus: 25.0
+finish_time_bonus_scale: 0.0
+fail_penalty: -15.0
+stall_min_delta_m: 0.15
+stall_timeout_steps: 120
+reverse_timeout_steps: 45
+max_episode_steps: 4500
+practice_max_steps: 1000
+official_start_prob: 0.40
+weak_section_sampling: true
+weak_section_alpha: 0.6
+focus_sections: [3, 11, 12, 16, 17, 18, 19, 20, 23, 24]
+focus_section_prob: 0.40

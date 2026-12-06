@@ -1,0 +1,38 @@
+# Ice Cracked Iceberg (ice_I01, 3 laps) — Smooth Boost-Chaining & High-Speed Curriculum (Zero-Shock from R004)
+stage: 1
+name: "ice_stage1_boost_chain"
+
+progress_scale: 0.28
+max_delta_s: 16.0
+reverse_penalty: -0.45
+
+# Strong smooth incentives for high speed, drift gauge charging, and continuous boosters
+speed_bonus: 0.025
+heading_align_bonus: 0.010
+gauge_gain_reward: 2.50
+boost_bonus: 0.12
+dual_boost_bonus: 0.08
+exceed_bonus: 0.12
+boost_waste_penalty: -0.04
+low_speed_penalty: 0.0
+low_speed_threshold_kmh: 150.0
+
+# Moderate time pressure + gentle wall penalty bump (avoids R003-style critic shock)
+time_penalty: -0.085
+wall_hit_penalty: -0.75
+wall_speed_loss_penalty: -0.020
+
+finish_bonus: 250.0
+finish_time_bonus_scale: 10000.0
+fail_penalty: -40.0
+
+stall_min_delta_m: 0.15
+stall_timeout_steps: 110
+reverse_timeout_steps: 45
+max_episode_steps: 4800
+
+official_start_prob: 0.45
+weak_section_sampling: true
+weak_section_alpha: 0.9
+focus_sections: []
+focus_section_prob: 0.0

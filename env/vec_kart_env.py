@@ -9,6 +9,7 @@ import numpy as np
 
 from env.kart_env import (
     DISCRETE_ACTION_MASKS,
+    MULTIDISCRETE_DIMS,
     RewardConfig,
     load_reward_config,
 )
@@ -16,6 +17,7 @@ from headless.sim import (
     FLAG_BOOSTING,
     FLAG_FELL,
     FLAG_FINISHED,
+    FLAG_MINI_BOOST,
     FLAG_STUCK,
     FLAG_WALL_HIT,
     OBS_DIM,
@@ -71,7 +73,12 @@ class VecKartEnv:
         )
         self.num_envs = self.sim.num_envs
         self.obs_dim = OBS_DIM
-        self.num_actions = len(DISCRETE_ACTION_MASKS) if action_mode == "discrete" else 6
+        if action_mode == "discrete":
+            self.num_actions = len(DISCRETE_ACTION_MASKS)
+        elif action_mode == "multidiscrete":
+            self.num_actions = sum(MULTIDISCRETE_DIMS)  # 12 logits across 5 factored heads
+        else:
+            self.num_actions = 6
         self.lap_length = self.sim.lap_length
         self.num_sections = self.sim.num_sections
 
@@ -79,7 +86,9 @@ class VecKartEnv:
         self._prev_progress = np.zeros(n, dtype=np.float64)
         self._start_progress = np.zeros(n, dtype=np.float64)
         self._prev_kmh = np.zeros(n, dtype=np.float64)
-        self._prev_gauge_total = np.zeros(n, dtype=np.float64)
+        self._prev_gauge = np.zeros(n, dtype=np.float64)
+        self._prev_nitro = np.zeros(n, dtype=np.float64)
+        self._prev_mini_boost = np.zeros(n, dtype=np.bool_)
         self._stall_steps = np.zeros(n, dtype=np.int32)
         self._reverse_steps = np.zeros(n, dtype=np.int32)
         self._episode_steps = np.zeros(n, dtype=np.int32)
@@ -102,7 +111,11 @@ class VecKartEnv:
 
         cfg = self.reward_cfg
         for i in np.flatnonzero(mask):
-            if float(self.rng.random()) < cfg.official_start_prob:
+            r = float(self.rng.random())
+            if cfg.focus_sections and r < cfg.focus_section_prob:
+                modes[i] = 2
+                sections[i] = int(self.rng.choice(cfg.focus_sections))
+            elif float(self.rng.random()) < cfg.official_start_prob:
                 modes[i] = 0
                 sections[i] = 0
             elif cfg.weak_section_sampling:
@@ -135,7 +148,9 @@ class VecKartEnv:
         self._prev_progress[idx] = info[idx, 10]
         self._start_progress[idx] = info[idx, 10]
         self._prev_kmh[idx] = info[idx, 6]
-        self._prev_gauge_total[idx] = info[idx, 7] + info[idx, 8]
+        self._prev_gauge[idx] = info[idx, 7]
+        self._prev_nitro[idx] = info[idx, 8]
+        self._prev_mini_boost[idx] = False
         self._stall_steps[idx] = 0
         self._reverse_steps[idx] = 0
         self._episode_steps[idx] = 0
@@ -148,6 +163,17 @@ class VecKartEnv:
     def _actions_to_masks(self, actions: np.ndarray) -> np.ndarray:
         if self.action_mode == "discrete":
             return DISCRETE_ACTION_MASKS[np.asarray(actions, dtype=np.int64)]
+        if self.action_mode == "multidiscrete":
+            a = np.asarray(actions, dtype=np.int64)
+            masks = np.zeros(a.shape[0], dtype=np.uint8)
+            masks |= np.where(a[:, 1] == 0, 1, 0).astype(np.uint8)   # Up
+            masks |= np.where(a[:, 1] == 2, 2, 0).astype(np.uint8)   # Down
+            masks |= np.where(a[:, 0] == 1, 4, 0).astype(np.uint8)   # Left
+            masks |= np.where(a[:, 0] == 2, 8, 0).astype(np.uint8)   # Right
+            masks |= np.where(a[:, 2] == 1, 16, 0).astype(np.uint8)  # Drift
+            masks |= np.where(a[:, 3] == 1, 32, 0).astype(np.uint8)  # Boost
+            masks |= np.where(a[:, 4] == 1, 64, 0).astype(np.uint8)  # Exceed
+            return masks
         arr = np.asarray(actions, dtype=np.uint8)
         weights = np.array([1, 2, 4, 8, 16, 32], dtype=np.uint8)
         return (arr[:, :6] * weights).sum(axis=1, dtype=np.uint8)
@@ -179,7 +205,8 @@ class VecKartEnv:
 
         progress = info[:, 10]
         kmh = info[:, 6]
-        gauge_total = info[:, 7] + info[:, 8]
+        gauge = np.minimum(info[:, 7], 1.0)
+        nitro = info[:, 8]
         race_ms = info[:, 13]
         flags = info[:, 14].astype(np.int64)
         sections = info[:, 12].astype(np.int32)
@@ -196,12 +223,35 @@ class VecKartEnv:
         rewards += np.where(moving_aligned, cfg.speed_bonus * (kmh / 100.0) * heading_cos, 0.0)
         rewards += cfg.heading_align_bonus * heading_cos
 
-        gauge_delta = np.clip(gauge_total - self._prev_gauge_total, 0.0, 0.5)
+        # Bug-free gauge delta: never penalizes spending a nitro slot while still rewarding fill->slot conversion
+        nitro_gained = np.maximum(0.0, nitro - self._prev_nitro)
+        gauge_delta = np.clip((gauge - self._prev_gauge) + nitro_gained, 0.0, 0.5)
         rewards += cfg.gauge_gain_reward * gauge_delta
-        self._prev_gauge_total = gauge_total.copy()
+        self._prev_gauge = gauge.copy()
+        self._prev_nitro = nitro.copy()
+
+        mini_boost = (flags & FLAG_MINI_BOOST) != 0
+        if cfg.mini_boost_bonus != 0.0:
+            mini_trigger = mini_boost & (~self._prev_mini_boost)
+            rewards += np.where(mini_trigger, cfg.mini_boost_bonus, 0.0)
+        self._prev_mini_boost = mini_boost
 
         boosting = (flags & FLAG_BOOSTING) != 0
         rewards += np.where(boosting, cfg.boost_bonus, 0.0)
+        if cfg.dual_boost_bonus != 0.0:
+            dual_boosting = obs[:, 18] > 0.5
+            rewards += np.where(dual_boosting, cfg.dual_boost_bonus, 0.0)
+        if cfg.exceed_bonus != 0.0:
+            exceeding = obs[:, 17] > 0.5
+            rewards += np.where(exceeding, cfg.exceed_bonus, 0.0)
+        if cfg.boost_waste_penalty != 0.0:
+            nitro_full_idle = (nitro >= 2.0) & (~boosting)
+            rewards += np.where(nitro_full_idle, cfg.boost_waste_penalty, 0.0)
+        if cfg.low_speed_penalty != 0.0:
+            grounded = obs[:, 14] > 0.5
+            past_start = self._episode_steps > 35
+            slow = grounded & past_start & (kmh < cfg.low_speed_threshold_kmh)
+            rewards += np.where(slow, cfg.low_speed_penalty * (cfg.low_speed_threshold_kmh - kmh) / 100.0, 0.0)
 
         wall_hit = (flags & FLAG_WALL_HIT) != 0
         speed_loss = np.maximum(0.0, self._prev_kmh - kmh)
@@ -219,7 +269,12 @@ class VecKartEnv:
         stuck = (flags & FLAG_STUCK) != 0
         rev_fail = self._reverse_steps >= cfg.reverse_timeout_steps
         stall_fail = self._stall_steps >= cfg.stall_timeout_steps
-        timeout = self._episode_steps >= cfg.max_episode_steps
+        step_limits = (
+            np.where(self._is_official, cfg.max_episode_steps, cfg.practice_max_steps)
+            if cfg.practice_max_steps > 0
+            else cfg.max_episode_steps
+        )
+        timeout = self._episode_steps >= step_limits
 
         failed = (~finished) & (sim_done | fell | stuck | rev_fail | stall_fail)
         terminated = finished | failed

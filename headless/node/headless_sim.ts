@@ -25,11 +25,13 @@ const D: any = driving;
 export const RAY_ANGLES_DEG = [
   -105, -90, -75, -60, -45, -35, -25, -15, -7, 0, 7, 15, 25, 35, 45, 60, 75, 90, 105,
 ] as const;
+export const CLIFF_ANGLES_DEG = [-90, -65, -45, -28, -14, 0, 14, 28, 45, 65, 90] as const;
 export const WAYPOINT_DISTANCES = [6, 14, 24, 36, 52, 72, 96, 125] as const;
-export const NUM_PHYSICS_OBS = 16;
+export const NUM_PHYSICS_OBS = 34; // 19 physics + 5 prev_input + 10 pro telemetry/phase
 export const NUM_RAYS = RAY_ANGLES_DEG.length; // 19
+export const NUM_CLIFF_RAYS = CLIFF_ANGLES_DEG.length; // 11
 export const NUM_WAYPOINTS = WAYPOINT_DISTANCES.length; // 8
-export const OBS_DIM = NUM_PHYSICS_OBS + NUM_RAYS + NUM_WAYPOINTS * 3; // 16 + 19 + 24 = 59
+export const OBS_DIM = NUM_PHYSICS_OBS + NUM_RAYS + NUM_CLIFF_RAYS + NUM_WAYPOINTS * 3; // 34 + 19 + 11 + 24 = 88
 export const INFO_DIM = 16;
 
 const MAX_RAY_DIST = 80.0;
@@ -39,6 +41,13 @@ for (let i = 0; i < NUM_RAYS; i++) {
   const rad = (RAY_ANGLES_DEG[i]! * Math.PI) / 180;
   RAY_COS[i] = Math.cos(rad);
   RAY_SIN[i] = Math.sin(rad);
+}
+const CLIFF_COS = new Float64Array(NUM_CLIFF_RAYS);
+const CLIFF_SIN = new Float64Array(NUM_CLIFF_RAYS);
+for (let i = 0; i < NUM_CLIFF_RAYS; i++) {
+  const rad = (CLIFF_ANGLES_DEG[i]! * Math.PI) / 180;
+  CLIFF_COS[i] = Math.cos(rad);
+  CLIFF_SIN[i] = Math.sin(rad);
 }
 
 // Action bitmask: [Up(1), Down(2), Left(4), Right(8), Drift(16), Boost(32), Exceed(64)]
@@ -61,6 +70,7 @@ export const FLAG_RESCUED = 16;
 export const FLAG_STUCK = 32;
 export const FLAG_FELL = 64;
 export const FLAG_FINISHED = 128;
+export const FLAG_MINI_BOOST = 256;
 
 const SPEED_TYPE_FIELDS = [
   "mass", "airFriction", "dragFactor", "forwardAccel", "backwardAccel", "gripBrake", "slipBrake",
@@ -307,14 +317,34 @@ export class HeadlessRaceInstance {
       this.lastLap = this.track.world.getRouteState(v).lap;
     } else {
       const sections = this.track.road.sections;
-      let targetSec =
-        startMode === 2
-          ? clamp(sectionId, 0, sections.length - 1)
-          : Math.floor(rng() * sections.length);
-      const sec = sections[targetSec]!;
-      const frameIdx =
-        sec.frames.length > 1 ? Math.floor(rng() * Math.max(1, sec.frames.length - 1)) : 0;
-      const frame = sec.frames[frameIdx] ?? sec.frames[0]!;
+      let spawn: { section: number; position: any; forward: any; up: any } | undefined;
+      if (startMode === 2) {
+        const targetSec = clamp(sectionId, 0, sections.length - 1);
+        const candidates = this.track.safeSpawnsBySection[targetSec] ?? [];
+        if (candidates.length > 0) {
+          spawn = candidates[Math.floor(rng() * candidates.length)]!;
+        } else {
+          // Walk backwards to nearest section with a safe grounded road spawn
+          for (let back = 1; back < sections.length; back++) {
+            const altSec = (targetSec - back + sections.length) % sections.length;
+            const alt = this.track.safeSpawnsBySection[altSec] ?? [];
+            if (alt.length > 0) {
+              spawn = alt[Math.floor(rng() * alt.length)]!;
+              break;
+            }
+          }
+        }
+      } else if (this.track.allSafeSpawns.length > 0) {
+        spawn = this.track.allSafeSpawns[Math.floor(rng() * this.track.allSafeSpawns.length)]!;
+      }
+
+      const targetSec = spawn ? spawn.section : clamp(sectionId, 0, sections.length - 1);
+      const fallbackFrame = sections[targetSec]!.frames[0]!;
+      const frame = spawn ?? {
+        position: fallbackFrame.position,
+        forward: fallbackFrame.forward,
+        up: fallbackFrame.up,
+      };
       v.resetFromRouteFrame({
         ...this.track.world.getStart(),
         position: frame.position,
@@ -346,6 +376,19 @@ export class HeadlessRaceInstance {
       this.startAtMs = this.nowMs - 60_000;
       v.setRaceMotionLocked(false);
       v.synchronizeClock(this.nowMs);
+      // Flying start for practice spawns: match real mid-race speed, gauge, and nitro inventory
+      const flySpeed = (140 + rng() * 130) / 3.6;
+      v.body.linearVelocity.x = frame.forward.x * flySpeed;
+      v.body.linearVelocity.y = 0;
+      v.body.linearVelocity.z = frame.forward.z * flySpeed;
+      v.runtime.committedGauge = Math.fround(rng() * 0.95 * Math.max(v.tuning.driftMaxGauge, 1));
+      const numNitros = Math.floor(rng() * 3);
+      for (let k = 0; k < numNitros; k++) {
+        const empty = v.runtime.speedSlots.indexOf(-1);
+        if (empty >= 0) v.runtime.speedSlots[empty] = 6;
+      }
+      v.state.boostGauge = v.mainGaugeRatio();
+      v.state.nitro = v.runtime.speedSlots.filter((slot: number) => slot === 6 || slot === 14).length;
       this.lastLap = 1;
     }
   }
@@ -573,6 +616,13 @@ export class HeadlessRaceInstance {
     const drifting = rt.activeDrift || rt.driftDecay > 0 ? 1 : 0;
     const instantBoostReady = rt.driftLifecycleB50 > 0 ? 1 : 0;
     const boostTime = st.boostTime ?? 0;
+    const exceedCap = Math.max(v.tuning.instAccelGaugeLength ?? 0, 1);
+    const exceedGaugeRatio =
+      (v.tuning.instAccelGaugeLength ?? 0) > 0
+        ? clamp((rt.instantGauge ?? 0) / exceedCap, 0, 1)
+        : 0;
+    const exceeding = rt.instantAccelerationActive ? 1 : 0;
+    const dualBoosting = rt.physicsState === 10 ? 1 : 0;
 
     let o = obsOffset;
     obsOut[o++] = clamp(kmh / 300.0, -0.5, 1.5);
@@ -591,6 +641,28 @@ export class HeadlessRaceInstance {
     obsOut[o++] = instantBoostReady;
     obsOut[o++] = v.wheels.grounded ? 1 : 0;
     obsOut[o++] = this.wallHitThisStep ? 1 : 0;
+    obsOut[o++] = exceedGaugeRatio;
+    obsOut[o++] = exceeding;
+    obsOut[o++] = dualBoosting;
+    // Previous tick held keys: [steer(-1/0/+1), accel(+1/0/-1), drift, boost, exceed]
+    obsOut[o++] = (this.heldMask & 4) ? -1 : (this.heldMask & 8) ? 1 : 0;
+    obsOut[o++] = (this.heldMask & 1) ? 1 : (this.heldMask & 2) ? -1 : 0;
+    obsOut[o++] = (this.heldMask & 16) ? 1 : 0;
+    obsOut[o++] = (this.heldMask & 32) ? 1 : 0;
+    obsOut[o++] = (this.heldMask & 64) ? 1 : 0;
+    // Pro KartRider telemetry + periodic lap phase + finish-awareness
+    const lapPhase = (2 * Math.PI * (route.distance ?? 0)) / Math.max(this.track.lapLength, 1);
+    const animSlot = rt.animationSlot ?? 0;
+    obsOut[o++] = clamp(fwd.y * 2.0, -1.5, 1.5);
+    obsOut[o++] = clamp(right.y * 2.0, -1.5, 1.5);
+    obsOut[o++] = clamp((st.steering ?? 0) * 5.0, -2.0, 2.0);
+    obsOut[o++] = clamp((st.driftTime ?? 0) / 2.0, 0.0, 1.5);
+    obsOut[o++] = clamp(st.slipAngle ?? 0, -1.5, 1.5);
+    obsOut[o++] = rt.physicsState === 2 ? 1 : 0;
+    obsOut[o++] = animSlot === 2 || animSlot === 4 || animSlot === 5 || animSlot === 6 ? 1 : 0;
+    obsOut[o++] = Math.sin(lapPhase);
+    obsOut[o++] = Math.cos(lapPhase);
+    obsOut[o++] = route.lap >= this.track.laps ? 1 : 0;
 
     // 19 wall raycasts around vehicle forward vector at height y + 0.6 m
     const ox = pos.x;
@@ -614,6 +686,15 @@ export class HeadlessRaceInstance {
         dirZ * MAX_RAY_DIST,
       );
       obsOut[o++] = frac;
+    }
+
+    // 11 cliff / road-edge floor-dropoff rays (essential for open-cliff tracks like ice_I01)
+    for (let i = 0; i < NUM_CLIFF_RAYS; i++) {
+      const c = CLIFF_COS[i]!;
+      const s = CLIFF_SIN[i]!;
+      const dirX = fx * c + rx * s;
+      const dirZ = fz * c + rz * s;
+      obsOut[o++] = rayGrid.castCliffFraction(pos.x, pos.y, pos.z, dirX, fPitch * c, dirZ);
     }
 
     // K = 8 upcoming waypoints in vehicle local frame + signed curvature
@@ -658,7 +739,8 @@ export class HeadlessRaceInstance {
       (this.rescuedThisStep ? FLAG_RESCUED : 0) |
       (this.stuck ? FLAG_STUCK : 0) |
       (this.fell ? FLAG_FELL : 0) |
-      (this.finished ? FLAG_FINISHED : 0);
+      (this.finished ? FLAG_FINISHED : 0) |
+      (rt.physicsState === 2 ? FLAG_MINI_BOOST : 0);
 
     let io = infoOffset;
     infoOut[io++] = pos.x;

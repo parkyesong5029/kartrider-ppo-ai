@@ -105,7 +105,7 @@ class FrameStacker:
 
 
 class KartActorCritic(nn.Module):
-    """MLP or LSTM Actor-Critic supporting Discrete(16) and MultiBinary(6) action spaces."""
+    """Separate Actor & Critic MLP (or shared+LSTM) supporting Discrete, MultiDiscrete, and MultiBinary."""
 
     def __init__(
         self,
@@ -122,32 +122,62 @@ class KartActorCritic(nn.Module):
         self.hidden_dim = hidden_dim
         self.use_lstm = use_lstm
 
-        self.encoder = nn.Sequential(
-            _layer_init(nn.Linear(obs_dim, hidden_dim)),
-            nn.Tanh(),
-            _layer_init(nn.Linear(hidden_dim, hidden_dim)),
-            nn.Tanh(),
-        )
         if use_lstm:
+            self.encoder = nn.Sequential(
+                _layer_init(nn.Linear(obs_dim, hidden_dim)),
+                nn.Tanh(),
+                _layer_init(nn.Linear(hidden_dim, hidden_dim)),
+                nn.Tanh(),
+            )
             self.lstm = nn.LSTM(hidden_dim, hidden_dim, batch_first=False)
             for name, param in self.lstm.named_parameters():
                 if "bias" in name:
                     nn.init.constant_(param, 0.0)
                 elif "weight" in name:
                     nn.init.orthogonal_(param, 1.0)
+            self.actor_head = nn.Sequential(
+                _layer_init(nn.Linear(hidden_dim, hidden_dim // 2)),
+                nn.Tanh(),
+                _layer_init(nn.Linear(hidden_dim // 2, num_actions), std=0.01),
+            )
+            self.critic_head = nn.Sequential(
+                _layer_init(nn.Linear(hidden_dim, hidden_dim // 2)),
+                nn.Tanh(),
+                _layer_init(nn.Linear(hidden_dim // 2, 1), std=1.0),
+            )
+            self.actor_net = None
+            self.critic_net = None
         else:
+            # Separate Actor & Critic MLPs prevent large critic value gradients from perturbing steering/drift logits
+            self.encoder = None
             self.lstm = None
+            self.actor_net = nn.Sequential(
+                _layer_init(nn.Linear(obs_dim, hidden_dim)),
+                nn.Tanh(),
+                _layer_init(nn.Linear(hidden_dim, hidden_dim)),
+                nn.Tanh(),
+                _layer_init(nn.Linear(hidden_dim, num_actions), std=0.01),
+            )
+            self.critic_net = nn.Sequential(
+                _layer_init(nn.Linear(obs_dim, hidden_dim)),
+                nn.Tanh(),
+                _layer_init(nn.Linear(hidden_dim, hidden_dim)),
+                nn.Tanh(),
+                _layer_init(nn.Linear(hidden_dim, 1), std=1.0),
+            )
+            self.actor_head = None
+            self.critic_head = None
 
-        self.actor_head = nn.Sequential(
-            _layer_init(nn.Linear(hidden_dim, hidden_dim // 2)),
-            nn.Tanh(),
-            _layer_init(nn.Linear(hidden_dim // 2, num_actions), std=0.01),
-        )
-        self.critic_head = nn.Sequential(
-            _layer_init(nn.Linear(hidden_dim, hidden_dim // 2)),
-            nn.Tanh(),
-            _layer_init(nn.Linear(hidden_dim // 2, 1), std=1.0),
-        )
+            # Smart KartRider output bias init for MultiDiscrete([steer(3), accel(3), drift(2), boost(2), exceed(2)]):
+            # Start mostly holding Up while actively exploring steering, drift (~18%), boost (~27%), exceed (~18%).
+            if action_mode == "multidiscrete" and num_actions == 12:
+                with torch.no_grad():
+                    self.actor_net[-1].bias.copy_(
+                        torch.tensor(
+                            [0.0, 0.0, 0.0, 1.5, 0.0, -0.8, 0.75, -0.75, 0.5, -0.5, 0.75, -0.75],
+                            dtype=torch.float32,
+                        )
+                    )
 
     def init_lstm_state(
         self, batch_size: int, device: torch.device
@@ -158,27 +188,22 @@ class KartActorCritic(nn.Module):
         c = torch.zeros(1, batch_size, self.hidden_dim, device=device)
         return (h, c)
 
-    def _encode(
+    def _encode_lstm(
         self,
         x: torch.Tensor,
         lstm_state: tuple[torch.Tensor, torch.Tensor] | None = None,
         done: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
+        assert self.encoder is not None and self.lstm is not None and lstm_state is not None
         feat = self.encoder(x)
-        if self.lstm is None:
-            return feat, None
-
-        assert lstm_state is not None
         batch_size = lstm_state[0].shape[1]
         if feat.shape[0] == batch_size:
-            # Single-step rollout: [B, H] -> [1, B, H]
             if done is not None:
                 mask = (1.0 - done).view(1, batch_size, 1)
                 lstm_state = (lstm_state[0] * mask, lstm_state[1] * mask)
             out, new_state = self.lstm(feat.unsqueeze(0), lstm_state)
             return out.squeeze(0), new_state
 
-        # Sequence update: [T*B, H] -> [T, B, H]
         seq_len = feat.shape[0] // batch_size
         feat_seq = feat.view(seq_len, batch_size, self.hidden_dim)
         done_seq = done.view(seq_len, batch_size) if done is not None else None
@@ -195,8 +220,8 @@ class KartActorCritic(nn.Module):
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Stateless forward (also used for ONNX export when use_lstm=False)."""
-        feat = self.encoder(x)
-        return self.actor_head(feat), self.critic_head(feat).squeeze(-1)
+        assert self.actor_net is not None and self.critic_net is not None
+        return self.actor_net(x), self.critic_net(x).squeeze(-1)
 
     def get_value(
         self,
@@ -204,8 +229,12 @@ class KartActorCritic(nn.Module):
         lstm_state: tuple[torch.Tensor, torch.Tensor] | None = None,
         done: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        feat, _ = self._encode(x, lstm_state, done)
-        return self.critic_head(feat).squeeze(-1)
+        if self.use_lstm:
+            feat, _ = self._encode_lstm(x, lstm_state, done)
+            assert self.critic_head is not None
+            return self.critic_head(feat).squeeze(-1)
+        assert self.critic_net is not None
+        return self.critic_net(x).squeeze(-1)
 
     def get_action_and_value(
         self,
@@ -221,18 +250,46 @@ class KartActorCritic(nn.Module):
         torch.Tensor,
         tuple[torch.Tensor, torch.Tensor] | None,
     ]:
-        feat, new_state = self._encode(x, lstm_state, done)
-        logits = self.actor_head(feat)
-        value = self.critic_head(feat).squeeze(-1)
+        if self.use_lstm:
+            feat, new_state = self._encode_lstm(x, lstm_state, done)
+            assert self.actor_head is not None and self.critic_head is not None
+            logits = self.actor_head(feat)
+            value = self.critic_head(feat).squeeze(-1)
+        else:
+            assert self.actor_net is not None and self.critic_net is not None
+            logits = self.actor_net(x)
+            value = self.critic_net(x).squeeze(-1)
+            new_state = None
 
         if self.action_mode == "discrete":
-            dist = Categorical(logits=logits)
+            dist = Categorical(logits=logits, validate_args=False)
             if action is None:
                 action = torch.argmax(logits, dim=-1) if deterministic else dist.sample()
             log_prob = dist.log_prob(action)
             entropy = dist.entropy()
+        elif self.action_mode == "multidiscrete":
+            # Fast zero-sync Gumbel-max sampling for rollouts, validate_args=False Categorical for updates
+            splits = torch.split(logits, [3, 3, 2, 2, 2], dim=-1)
+            if action is None:
+                acts = []
+                log_prob = torch.zeros(logits.shape[0], dtype=logits.dtype, device=logits.device)
+                entropy = torch.zeros(logits.shape[0], dtype=logits.dtype, device=logits.device)
+                for s in splits:
+                    lp = torch.log_softmax(s, dim=-1)
+                    if deterministic:
+                        c = torch.argmax(s, dim=-1)
+                    else:
+                        gumbel = -torch.empty_like(lp).exponential_().log()
+                        c = torch.argmax(lp + gumbel, dim=-1)
+                    acts.append(c)
+                    log_prob = log_prob + lp.gather(-1, c.unsqueeze(-1)).squeeze(-1)
+                action = torch.stack(acts, dim=-1)
+            else:
+                dists = [Categorical(logits=s, validate_args=False) for s in splits]
+                log_prob = sum(d.log_prob(action[..., i]) for i, d in enumerate(dists))
+                entropy = sum(d.entropy() for d in dists)
         else:
-            dist = Bernoulli(logits=logits)
+            dist = Bernoulli(logits=logits, validate_args=False)
             if action is None:
                 action = (logits > 0.0).float() if deterministic else dist.sample()
             log_prob = dist.log_prob(action).sum(dim=-1)

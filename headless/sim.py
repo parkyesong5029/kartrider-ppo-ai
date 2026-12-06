@@ -10,7 +10,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
-OBS_DIM = 59
+OBS_DIM = 88
 INFO_DIM = 16
 
 FLAG_WALL_HIT = 1
@@ -21,6 +21,7 @@ FLAG_RESCUED = 16
 FLAG_STUCK = 32
 FLAG_FELL = 64
 FLAG_FINISHED = 128
+FLAG_MINI_BOOST = 256
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKER_SCRIPT = REPO_ROOT / "headless" / "node" / "dist" / "worker.mjs"

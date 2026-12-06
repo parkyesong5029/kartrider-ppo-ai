@@ -1,0 +1,36 @@
+# Ice Cracked Iceberg (ice_I01, 3 laps) — Stage 2: Precision lap-time fine-tuning
+stage: 2
+name: "ice_stage2_finetune"
+
+progress_scale: 0.34
+max_delta_s: 16.0
+reverse_penalty: -0.70
+
+speed_bonus: 0.010
+heading_align_bonus: 0.005
+gauge_gain_reward: 0.75
+boost_bonus: 0.065
+dual_boost_bonus: 0.05
+exceed_bonus: 0.09
+boost_waste_penalty: -0.05
+low_speed_penalty: -0.05
+low_speed_threshold_kmh: 190.0
+
+time_penalty: -0.095
+wall_hit_penalty: -1.60
+wall_speed_loss_penalty: -0.045
+
+finish_bonus: 280.0
+finish_time_bonus_scale: 12000.0
+fail_penalty: -65.0
+
+stall_min_delta_m: 0.30
+stall_timeout_steps: 75
+reverse_timeout_steps: 30
+max_episode_steps: 3600
+
+official_start_prob: 0.80
+weak_section_sampling: true
+weak_section_alpha: 1.4
+focus_sections: []
+focus_section_prob: 0.0
